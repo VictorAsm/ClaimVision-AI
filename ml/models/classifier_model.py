@@ -47,7 +47,7 @@ class ClassifierModel:
         except Exception as e:
             print(f"[ClassifierModel] Error cargando modelo: {e}")
 
-    def _build_model(self):
+    def _build_model(self, num_classes=None):
         inputs = keras.Input(shape=(*self.IMAGE_SIZE, 3))
         x = layers.Rescaling(1.0 / 255)(inputs)
         x = layers.Conv2D(128, 3, strides=2, padding="same")(x)
@@ -74,8 +74,8 @@ class ClassifierModel:
         x = layers.GlobalAveragePooling2D()(x)
         x = layers.Dropout(0.25)(x)
 
-        num_classes = len(self.classes) if self.classes else 2
-        outputs = layers.Dense(num_classes, activation="softmax")(x)
+        output_classes = num_classes or (len(self.classes) if self.classes else 2)
+        outputs = layers.Dense(output_classes, activation="softmax")(x)
 
         return keras.Model(inputs, outputs)
 
@@ -91,16 +91,28 @@ class ClassifierModel:
         img_array = keras.utils.img_to_array(image_resized)
         return keras.ops.expand_dims(img_array, 0)
 
-    def _load_subset_from_csv(self, csv_path: Path):
+    @staticmethod
+    def _resolve_image_path(raw_path: str, base_dir: Path) -> Path:
+        p = Path(raw_path)
+        if p.is_absolute() and p.exists():
+            return p
+        return base_dir / raw_path
+
+    def _load_subset_from_csv(self, csv_path: Path, num_classes: int):
         df = pd.read_csv(csv_path)
+        base_dir = csv_path.parent.parent
         images = []
-        for img_path in df['image_path']:
+        for raw_img_path in df['image_path']:
+            img_path = self._resolve_image_path(str(raw_img_path), base_dir)
             with Image.open(img_path) as img:
                 img_rgb = img.convert("RGB").resize(self.IMAGE_SIZE)
                 images.append(keras.utils.img_to_array(img_rgb))
 
         x_tensor = tf.convert_to_tensor(images, dtype=tf.float32)
-        y_tensor = tf.convert_to_tensor(keras.utils.to_categorical(df['damaged']), dtype=tf.float32)
+        y_tensor = tf.convert_to_tensor(
+            keras.utils.to_categorical(df['damaged'], num_classes=num_classes),
+            dtype=tf.float32,
+        )
         return tf.data.Dataset.from_tensor_slices((x_tensor, y_tensor)).batch(self.BATCH_SIZE)
 
     def _prepare_data(self, data_path):
@@ -108,17 +120,26 @@ class ClassifierModel:
         train_csv = data_dir / "train.csv" if (data_dir / "train.csv").exists() else data_dir / "dev.csv"
         val_csv = data_dir / "test.csv" if (data_dir / "test.csv").exists() else train_csv
 
-        train_ds = self._load_subset_from_csv(train_csv)
-        val_ds = self._load_subset_from_csv(val_csv)
-        return train_ds, val_ds
+        train_df = pd.read_csv(train_csv)
+        num_classes = max(len(self.classes), int(train_df['damaged'].max()) + 1)
+
+        train_ds = self._load_subset_from_csv(train_csv, num_classes)
+        val_ds = self._load_subset_from_csv(val_csv, num_classes)
+        return train_ds, val_ds, num_classes
 
     def train(self, path, epochs=10):
-        train_data, val_data = self._prepare_data(path)
+        train_data, val_data, num_classes = self._prepare_data(path)
 
-        if self.model is None:
-            self.model = self._build_model()
+        if self.model is None or self.model.output_shape[-1] != num_classes:
+            if self.model is not None:
+                print(
+                    f"[ClassifierModel] El modelo cargado tiene {self.model.output_shape[-1]} clases "
+                    f"pero el dataset tiene {num_classes}. Reconstruyendo arquitectura desde cero."
+                )
+            self.model = self._build_model(num_classes=num_classes)
             self._compile()
 
+        Path(self.model_checkpoints_path).parent.mkdir(parents=True, exist_ok=True)
         callbacks = [keras.callbacks.ModelCheckpoint(self.model_checkpoints_path)]
         self.model.fit(train_data, epochs=epochs, callbacks=callbacks, validation_data=val_data)
 

@@ -152,7 +152,37 @@ Editar `.env` y definir la clave de API de Google Gemini (si se omite, el sistem
 GEMINI_API_KEY=tu_api_key_de_gemini_aqui
 ```
 
-### 4. Ejecución de la API
+### 4. Estructura Local de Datos y Pesos (Datasets & Weights)
+Por tamaño y buenas prácticas, los datasets (`ml/data/`) y los pesos entrenados (`ml/weights/`) no están versionados en Git. Antes de entrenar o ejecutar inferencia, creá o poblá la siguiente estructura local:
+
+```text
+ml/
+├── weights/
+│   ├── classification/
+│   │   ├── checkpoints/                  # Checkpoints por época (save_at_{epoch}.keras)
+│   │   └── neural_network_model.keras    # Pesos del clasificador CNN
+│   └── object_detection/
+│       ├── checkpoints/                  # Checkpoints de entrenamiento PyTorch
+│       └── object_detection_model.pth    # Pesos de Faster R-CNN
+└── data/
+    ├── raw/
+    │   ├── original/                     # Imágenes crudas y CSVs (dev.csv, val.csv)
+    │   └── retrain/                      # Imágenes nuevas para reentrenamiento
+    ├── processed/
+    │   ├── original/
+    │   │   ├── car-images/               # Subcarpetas: train/, test/, val/
+    │   │   ├── car-parts/                # Subcarpetas: train/, test/ (para Faster R-CNN)
+    │   │   ├── csv/                      # train.csv, test.csv, val.csv, labels-damaged.csv
+    │   │   └── json/                     # train.json, test.json, labels-damaged.json (formato COCO)
+    │   └── retrain/
+    └── no_classify/
+        ├── images/                       # Imágenes recibidas por la API (auditoría opcional)
+        └── detected/                     # Salidas visuales con bounding boxes
+```
+
+> **Formato de rutas en los CSV:** La columna `image_path` de `train.csv`, `test.csv` y `val.csv` utiliza rutas relativas a `ml/data/processed/original/` (por ejemplo: `car-images/train/0.jpg`), garantizando compatibilidad entre Windows, Linux y macOS.
+
+### 5. Ejecución de la API
 Iniciar el servidor de backend:
 ```bash
 python backend/app.py

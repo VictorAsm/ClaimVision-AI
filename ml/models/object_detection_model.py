@@ -148,6 +148,7 @@ class ObjectDetector:
         if self.model is None:
             self._create_model()
 
+        self.model_checkpoints_path.mkdir(parents=True, exist_ok=True)
         self.model.train()
         for epoch in range(epochs):
             epoch_loss = 0.0

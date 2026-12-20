@@ -94,7 +94,7 @@ class Preprocessor:
             dest_path = target_img_dir / f"{idx}.jpg"
             processed_img = self.resize_with_aspect_ratio(source_path, size=512)
             processed_img.save(dest_path)
-            new_paths.append(str(dest_path))
+            new_paths.append(dest_path.relative_to(csv_out_root).as_posix())
 
         updated_df['image_path'] = new_paths
 
