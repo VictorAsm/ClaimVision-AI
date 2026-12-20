@@ -81,9 +81,91 @@ class ProcessDataResource(Resource):
 class TrainResource(Resource):
     def post(self):
         try:
-            modelClassifier.train(f"{config.PROCESSED_PATH_ORIGINAL}/csv", 1)
-            modelDetector.train(config.PROCESSED_PATH_ORIGINAL, 1)
-            return {"status": "ok", "message": "Modelos entrenados exitosamente"}, 200
+            data = request.get_json(silent=True) or {}
+            classifier_epochs = int(data.get('classifier_epochs', 15))
+            detector_epochs = int(data.get('detector_epochs', 10))
+            from_scratch = bool(data.get('from_scratch', True))
+
+            if classifier_epochs < 0 or detector_epochs < 0:
+                return {"error": "classifier_epochs y detector_epochs deben ser >= 0"}, 400
+            if classifier_epochs == 0 and detector_epochs == 0:
+                return {"error": "Al menos uno de classifier_epochs o detector_epochs debe ser >= 1"}, 400
+
+            trained = []
+            if classifier_epochs > 0:
+                modelClassifier.train(
+                    f"{config.PROCESSED_PATH_ORIGINAL}/csv",
+                    epochs=classifier_epochs,
+                    from_scratch=from_scratch,
+                )
+                modelClassifier.save_model()
+                trained.append("classifier")
+
+            if detector_epochs > 0:
+                modelDetector.train(config.PROCESSED_PATH_ORIGINAL, detector_epochs)
+                modelDetector.save_model()
+                trained.append("detector")
+
+            return {
+                "status": "ok",
+                "message": "Entrenamiento completado y modelos guardados exitosamente",
+                "trained": trained,
+                "epochs": {
+                    "classifier": classifier_epochs,
+                    "detector": detector_epochs,
+                },
+            }, 200
+        except (TypeError, ValueError):
+            return {"error": "classifier_epochs y detector_epochs deben ser enteros"}, 400
+        except Exception as e:
+            return {"error": str(e)}, 500
+
+
+@api.route('/train/classifier')
+class TrainClassifierResource(Resource):
+    def post(self):
+        try:
+            data = request.get_json(silent=True) or {}
+            epochs = int(data.get('epochs', 15))
+            from_scratch = bool(data.get('from_scratch', True))
+            if epochs < 1:
+                return {"error": "epochs debe ser >= 1"}, 400
+
+            modelClassifier.train(
+                f"{config.PROCESSED_PATH_ORIGINAL}/csv",
+                epochs=epochs,
+                from_scratch=from_scratch,
+            )
+            modelClassifier.save_model()
+            return {
+                "status": "ok",
+                "message": "Clasificador entrenado y guardado exitosamente",
+                "epochs": epochs,
+            }, 200
+        except (TypeError, ValueError):
+            return {"error": "epochs debe ser un entero"}, 400
+        except Exception as e:
+            return {"error": str(e)}, 500
+
+
+@api.route('/train/detector')
+class TrainDetectorResource(Resource):
+    def post(self):
+        try:
+            data = request.get_json(silent=True) or {}
+            epochs = int(data.get('epochs', 10))
+            if epochs < 1:
+                return {"error": "epochs debe ser >= 1"}, 400
+
+            modelDetector.train(config.PROCESSED_PATH_ORIGINAL, epochs)
+            modelDetector.save_model()
+            return {
+                "status": "ok",
+                "message": "Detector entrenado y guardado exitosamente",
+                "epochs": epochs,
+            }, 200
+        except (TypeError, ValueError):
+            return {"error": "epochs debe ser un entero"}, 400
         except Exception as e:
             return {"error": str(e)}, 500
 

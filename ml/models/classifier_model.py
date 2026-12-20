@@ -48,42 +48,32 @@ class ClassifierModel:
             print(f"[ClassifierModel] Error cargando modelo: {e}")
 
     def _build_model(self, num_classes=None):
-        inputs = keras.Input(shape=(*self.IMAGE_SIZE, 3))
-        x = layers.Rescaling(1.0 / 255)(inputs)
-        x = layers.Conv2D(128, 3, strides=2, padding="same")(x)
-        x = layers.BatchNormalization()(x)
-        x = layers.Activation("relu")(x)
-
-        previous_block_activation = x
-
-        for size in [256, 512, 728]:
-            for _ in range(2):
-                x = layers.Activation("relu")(x)
-                x = layers.SeparableConv2D(size, 3, padding="same")(x)
-                x = layers.BatchNormalization()(x)
-
-            x = layers.MaxPooling2D(3, strides=2, padding="same")(x)
-
-            residual = layers.Conv2D(size, 1, strides=2, padding="same")(previous_block_activation)
-            x = layers.add([x, residual])
-            previous_block_activation = x
-
-        x = layers.SeparableConv2D(1024, 3, padding="same")(x)
-        x = layers.BatchNormalization()(x)
-        x = layers.Activation("relu")(x)
-        x = layers.GlobalAveragePooling2D()(x)
-        x = layers.Dropout(0.25)(x)
-
         output_classes = num_classes or (len(self.classes) if self.classes else 2)
+
+        inputs = keras.Input(shape=(*self.IMAGE_SIZE, 3))
+        x = layers.RandomFlip("horizontal")(inputs)
+        x = layers.RandomRotation(0.05)(x)
+
+        backbone = keras.applications.ResNet50(
+            include_top=False,
+            input_shape=(*self.IMAGE_SIZE, 3),
+            pooling="avg",
+            weights="imagenet",
+        )
+        backbone.trainable = False
+
+        x = backbone(x, training=False)
+        x = layers.Dense(512, activation="relu")(x)
+        x = layers.Dropout(0.3)(x)
         outputs = layers.Dense(output_classes, activation="softmax")(x)
 
         return keras.Model(inputs, outputs)
 
     def _compile(self):
         self.model.compile(
-            optimizer=keras.optimizers.Adam(3e-4),
+            optimizer=keras.optimizers.Adam(1e-3),
             loss=keras.losses.CategoricalCrossentropy(from_logits=False),
-            metrics=[keras.metrics.BinaryAccuracy(name="acc")],
+            metrics=[keras.metrics.CategoricalAccuracy(name="acc")],
         )
 
     def _preprocess_image(self, image: Image.Image):
@@ -98,7 +88,7 @@ class ClassifierModel:
             return p
         return base_dir / raw_path
 
-    def _load_subset_from_csv(self, csv_path: Path, num_classes: int):
+    def _load_subset_from_csv(self, csv_path: Path, num_classes: int, shuffle: bool = False):
         df = pd.read_csv(csv_path)
         base_dir = csv_path.parent.parent
         images = []
@@ -113,7 +103,10 @@ class ClassifierModel:
             keras.utils.to_categorical(df['damaged'], num_classes=num_classes),
             dtype=tf.float32,
         )
-        return tf.data.Dataset.from_tensor_slices((x_tensor, y_tensor)).batch(self.BATCH_SIZE)
+        ds = tf.data.Dataset.from_tensor_slices((x_tensor, y_tensor))
+        if shuffle:
+            ds = ds.shuffle(buffer_size=len(df), reshuffle_each_iteration=True)
+        return ds.batch(self.BATCH_SIZE)
 
     def _prepare_data(self, data_path):
         data_dir = Path(data_path)
@@ -123,15 +116,15 @@ class ClassifierModel:
         train_df = pd.read_csv(train_csv)
         num_classes = max(len(self.classes), int(train_df['damaged'].max()) + 1)
 
-        train_ds = self._load_subset_from_csv(train_csv, num_classes)
-        val_ds = self._load_subset_from_csv(val_csv, num_classes)
+        train_ds = self._load_subset_from_csv(train_csv, num_classes, shuffle=True)
+        val_ds = self._load_subset_from_csv(val_csv, num_classes, shuffle=False)
         return train_ds, val_ds, num_classes
 
-    def train(self, path, epochs=10):
+    def train(self, path, epochs=15, from_scratch=True):
         train_data, val_data, num_classes = self._prepare_data(path)
 
-        if self.model is None or self.model.output_shape[-1] != num_classes:
-            if self.model is not None:
+        if from_scratch or self.model is None or self.model.output_shape[-1] != num_classes:
+            if self.model is not None and not from_scratch:
                 print(
                     f"[ClassifierModel] El modelo cargado tiene {self.model.output_shape[-1]} clases "
                     f"pero el dataset tiene {num_classes}. Reconstruyendo arquitectura desde cero."
@@ -140,7 +133,23 @@ class ClassifierModel:
             self._compile()
 
         Path(self.model_checkpoints_path).parent.mkdir(parents=True, exist_ok=True)
-        callbacks = [keras.callbacks.ModelCheckpoint(self.model_checkpoints_path)]
+        # ADVERTENCIA: save_best_only=False guarda un checkpoint (.keras) en cada época.
+        # Puede ocupar bastante espacio en disco según la cantidad de épocas.
+        print(
+            f"[ClassifierModel] [AVISO] Se guardarán checkpoints de todas las épocas en: "
+            f"{self.model_checkpoints_path}"
+        )
+        callbacks = [
+            keras.callbacks.EarlyStopping(
+                monitor="val_loss",
+                patience=5,
+                restore_best_weights=True,
+            ),
+            keras.callbacks.ModelCheckpoint(
+                self.model_checkpoints_path,
+                save_best_only=False,
+            ),
+        ]
         self.model.fit(train_data, epochs=epochs, callbacks=callbacks, validation_data=val_data)
 
     def save_model(self):

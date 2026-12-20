@@ -2,7 +2,7 @@
 	"info": {
 		"_postman_id": "579393a9-7485-43af-bb45-1f4de7d5211a",
 		"name": "ClaimVision-AI",
-		"description": "Postman para ejecutar los métodos del model Eugen-IA",
+		"description": "Postman para ejecutar los métodos de la API ClaimVision-AI",
 		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
 		"_exporter_id": "10015730"
 	},
@@ -172,7 +172,22 @@
 			"name": "train",
 			"request": {
 				"method": "POST",
-				"header": [],
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"classifier_epochs\": 15,\n  \"detector_epochs\": 10,\n  \"from_scratch\": true\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
 				"url": {
 					"raw": "http://localhost:5000/api/train",
 					"protocol": "http",
@@ -184,7 +199,82 @@
 						"api",
 						"train"
 					]
-				}
+				},
+				"description": "Entrena ambos modelos (usar 0 en cualquiera para omitirlo)."
+			},
+			"response": []
+		},
+		{
+			"name": "train_classifier",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"epochs\": 15,\n  \"from_scratch\": true\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "http://localhost:5000/api/train/classifier",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"api",
+						"train",
+						"classifier"
+					]
+				},
+				"description": "Entrena únicamente el modelo clasificador (Keras ResNet50) y guarda pesos y checkpoints."
+			},
+			"response": []
+		},
+		{
+			"name": "train_detector",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json",
+						"type": "text"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n  \"epochs\": 10\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "http://localhost:5000/api/train/detector",
+					"protocol": "http",
+					"host": [
+						"localhost"
+					],
+					"port": "5000",
+					"path": [
+						"api",
+						"train",
+						"detector"
+					]
+				},
+				"description": "Entrena únicamente el detector de objetos (PyTorch Faster R-CNN) y guarda pesos y checkpoints."
 			},
 			"response": []
 		},

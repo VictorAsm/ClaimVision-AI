@@ -149,6 +149,12 @@ class ObjectDetector:
             self._create_model()
 
         self.model_checkpoints_path.mkdir(parents=True, exist_ok=True)
+        # ADVERTENCIA: se guarda un checkpoint (.pth) en cada época (~315 MB c/u).
+        # Puede ocupar varios GB en disco según la cantidad de épocas.
+        print(
+            f"[ObjectDetector] [AVISO] Se guardarán checkpoints de todas las épocas en: "
+            f"{self.model_checkpoints_path}"
+        )
         self.model.train()
         for epoch in range(epochs):
             epoch_loss = 0.0
@@ -165,7 +171,17 @@ class ObjectDetector:
 
                 epoch_loss += losses.item()
 
-            print(f"Epoch {epoch + 1}/{epochs}, Loss: {epoch_loss:.4f}")
+            checkpoint_path = self.model_checkpoints_path / f"checkpoint-{epoch + 1}.pth"
+            torch.save(
+                {
+                    "epoch": epoch + 1,
+                    "model_state_dict": self.model.state_dict(),
+                    "optimizer_state_dict": self.optimizer.state_dict(),
+                    "loss": epoch_loss,
+                },
+                checkpoint_path,
+            )
+            print(f"Epoch {epoch + 1}/{epochs}, Loss: {epoch_loss:.4f} (guardado en {checkpoint_path})")
 
     def save_model(self, path=None):
         target_path = Path(path) if path else self.model_path

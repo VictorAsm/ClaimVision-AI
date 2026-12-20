@@ -16,7 +16,8 @@ htmlcov/
 
 # Variables de entorno y secretos
 .env
-.env.local
+.env.*
+!.env.example
 
 # IDEs y editores
 .idea/
@@ -28,8 +29,10 @@ htmlcov/
 ml/weights/*
 !ml/weights/.gitkeep
 models/*
+*.keras
+*.pth
 
-# Datasets locales (crudos y procesados)
+# Datasets locales (crudos y procesados) e imágenes de prueba locales
 ml/data/*
 !ml/data/.gitkeep
 ml/data_backup/

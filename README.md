@@ -79,8 +79,8 @@ ClaimVision-AI/
 │   ├── models/                 # Arquitecturas: Classifier, ObjectDetector, NLPSynthesizer
 │   ├── preprocessing/          # Pipelines de datos, Dataloaders y transformaciones COCO
 │   ├── weights/                # Pesos de los modelos (.pth y .keras - locales)
-│   ├── data/                   # Datasets crudos y procesados (locales)
-│   └── tests/                  # Casos de prueba e imágenes de siniestros
+│   └── data/                   # Datasets crudos y procesados (locales)
+├── tests/                      # Casos de prueba (JSON) e imágenes de ejemplo de siniestros
 ├── backend/                    # Capa de Servicio y API REST
 │   ├── app.py                  # Entrypoint de Flask y documentación Swagger UI
 │   ├── routes/                 # Controladores y endpoints de la API (/predict, /train, etc.)
