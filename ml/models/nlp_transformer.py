@@ -11,7 +11,8 @@ class NLPTransformer:
     def __init__(self, api_key: str = ""):
         self.api_key = (api_key or "").strip()
         self.client = None
-        self.model_name = "gemini-3.8-flash"
+        self.model_name = "gemini-2.5-flash"
+        self.fallback_model_name = "gemini-3.8-flash"
 
         if self.api_key and HAS_GENAI:
             try:
@@ -111,6 +112,15 @@ class NLPTransformer:
             if response and response.text:
                 return response.text.strip()
         except Exception as e:
-            print(f"[NLPTransformer] Error en llamada a Gemini API ({e}). Usando reporte determinístico.")
+            # Reintentar con modelo alternativo si hay saturación temporal (503)
+            try:
+                response = self.client.models.generate_content(
+                    model=self.fallback_model_name,
+                    contents=prompt,
+                )
+                if response and response.text:
+                    return response.text.strip()
+            except Exception as e2:
+                print(f"[NLPTransformer] Error en llamada a Gemini API ({e2}). Usando reporte determinístico.")
 
         return self._deterministic_report(payload)

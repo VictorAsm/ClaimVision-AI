@@ -1,141 +1,130 @@
-import os
+import shutil
+from pathlib import Path
 from PIL import Image
 import numpy as np
 import pandas as pd
-import shutil
-
 from sklearn.model_selection import train_test_split
 
 
-class Preprocesor:
+class Preprocessor:
+    VALID_EXTENSIONS = ('.png', '.jpg', '.jpeg')
+
     def __init__(self, original_raw_path, original_processed_path, retrain_raw_path, retrain_processed_path, no_classify_path):
-        self.original_raw_path = original_raw_path
-        self.original_processed_path = original_processed_path
+        self.original_raw_path = Path(original_raw_path)
+        self.original_processed_path = Path(original_processed_path)
+        self.retrain_raw_path = Path(retrain_raw_path)
+        self.retrain_processed_path = Path(retrain_processed_path)
+        self.no_classify_path = Path(no_classify_path)
 
-        self.retrain_raw_path = retrain_raw_path
-        self.retrain_processed_path = retrain_processed_path
+    @staticmethod
+    def resize_with_aspect_ratio(image_path, size=512) -> Image.Image:
+        """Redimensiona la imagen manteniendo aspect ratio y rellenando con el color promedio."""
+        with Image.open(image_path) as raw_img:
+            image = raw_img.convert('RGB')
 
-        self.no_classify_path = no_classify_path
-
-    def __resize_with_aspect_ratio(self, image_path, size=512):
-        imagen = Image.open(image_path).convert('RGB')
-        image_arr = np.array(imagen)
-        prom_color = image_arr.mean(axis=(0, 1)).astype(int)
-        background = tuple(prom_color)
-        width, height = imagen.size
+        image_arr = np.array(image)
+        avg_color = tuple(image_arr.mean(axis=(0, 1)).astype(int))
+        width, height = image.size
 
         if width > height:
-            new_height = int(size * (height / width))
             new_width = size
+            new_height = int(size * (height / width))
         else:
-            new_width = int(size * (width / height))
             new_height = size
+            new_width = int(size * (width / height))
 
-        resized_image = imagen.resize((new_width, new_height), Image.LANCZOS)
-        square_image = Image.new('RGB', (size, size), background)
+        resized_image = image.resize((new_width, new_height), Image.LANCZOS)
+        square_image = Image.new('RGB', (size, size), avg_color)
         pos = ((size - new_width) // 2, (size - new_height) // 2)
         square_image.paste(resized_image, pos)
-
         return square_image
 
-    def __split_val_data_and_move(self):
-        origin_path = F"{self.no_classify_path}/images"
-        csv_path = F"{self.no_classify_path}/csv/no_classify.csv"
-        df = pd.read_csv(csv_path)
-        df_shuffled = df.sample(frac=1).reset_index(drop=True)
+    def _copy_subset_files(self, df: pd.DataFrame, origin_dir: Path, target_dir: Path):
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for image_name in df['image_path']:
+            shutil.copy(origin_dir / image_name, target_dir / Path(image_name).name)
 
-        val_set, dev_set = train_test_split(df_shuffled, test_size=0.8, random_state=42)
+    def _split_val_data_and_move(self):
+        origin_dir = self.no_classify_path / "images"
+        csv_path = self.no_classify_path / "csv" / "no_classify.csv"
 
-        for index, row in val_set.iterrows():
-            image_name = row['image_path']
-            destiny = F"{self.retrain_raw_path}/car-images/val"
-            shutil.copy(F"{origin_path}/{image_name}", destiny)
+        df = pd.read_csv(csv_path).sample(frac=1, random_state=42).reset_index(drop=True)
+        val_set, dev_set = train_test_split(df, test_size=0.8, random_state=42)
 
-        for index, row in dev_set.iterrows():
-            image_name = row['image_path']
-            destiny = F"{self.retrain_raw_path}/car-images/images"
-            shutil.copy(F"{origin_path}/{image_name}", destiny)
+        self._copy_subset_files(val_set, origin_dir, self.retrain_raw_path / "car-images" / "val")
+        self._copy_subset_files(dev_set, origin_dir, self.retrain_raw_path / "car-images" / "images")
 
-        val_set.to_csv(F"{self.retrain_raw_path}/csv/val.csv", index=False)
-        dev_set.to_csv(F"{self.retrain_raw_path}/csv/dev.csv", index=False)
+        csv_out_dir = self.retrain_raw_path / "csv"
+        csv_out_dir.mkdir(parents=True, exist_ok=True)
+        val_set.to_csv(csv_out_dir / "val.csv", index=False)
+        dev_set.to_csv(csv_out_dir / "dev.csv", index=False)
 
-    def __split_dev_data(self, use_path):
-        train_csv_path = F"{use_path}"
+    def _order_retrain_images(self, name_folder: str):
+        origin_dir = self.no_classify_path / "images"
+        destiny_dir = self.retrain_raw_path / name_folder
 
-        df = pd.read_csv(train_csv_path)
-        test_set, train_set = train_test_split(df, test_size=0.8, random_state=42)
-        return test_set, train_set
+        images = [f.name for f in origin_dir.iterdir() if f.suffix.lower() in self.VALID_EXTENSIONS]
+        np.random.shuffle(images)
 
-    def __order_retrain_images(self, name_folder):
-        origin_path = F"{self.no_classify_path}/images"
-        destiny_path = F"{self.retrain_raw_path}/{name_folder}"
+        total = len(images)
+        val_count = int(total * 0.20)
+        test_count = int((total - val_count) * (0.05 / 0.80))
 
-        imagenes = [f for f in os.listdir(origin_path) if f.lower().endswith(('.png', '.jpg', '.jpeg'))]
-
-        np.random.shuffle(imagenes)
-        total_imagenes = len(imagenes)
-
-        val_ratio = 0.20
-        test_ratio = 0.05
-
-        val_count = int(total_imagenes * val_ratio)
-        test_count = int((total_imagenes - val_count) * (test_ratio / (1 - val_ratio)))
-        train_count = total_imagenes - val_count - test_count
-
-        for i, imagen in enumerate(imagenes):
-            origen_imagen = os.path.join(origin_path, imagen)
-
-            if i < val_count:
-                destiny = F"{destiny_path}/val/{imagen}"
-            elif i < val_count + test_count:
-                destiny = F"{destiny_path}/test/{imagen}"
+        for idx, img_name in enumerate(images):
+            if idx < val_count:
+                subset = "val"
+            elif idx < val_count + test_count:
+                subset = "test"
             else:
-                destiny = F"{destiny_path}/train/{imagen}"
+                subset = "train"
 
-            shutil.move(origen_imagen, destiny)
+            target_folder = destiny_dir / subset
+            target_folder.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(origin_dir / img_name), str(target_folder / img_name))
 
-    def __move_items(self, raw_path, processed_path, folder_name, csv_name, dataset, processed_folder):
-        raw_path_folder = F"{raw_path}/{folder_name}/"
-        processed_path_folder = F"{processed_path}/{csv_name}/"
+    def _process_subset(self, raw_folder: Path, processed_folder: Path, csv_name: str, dataset: pd.DataFrame, csv_out_root: Path):
+        target_img_dir = processed_folder / csv_name
+        target_img_dir.mkdir(parents=True, exist_ok=True)
 
-        i = 0
-        for index, row in dataset.iterrows():
-            image_path = row['image_path']
-            source_path = os.path.join(raw_path_folder, image_path)
-            print(source_path)
-            new_image = self.__resize_with_aspect_ratio(source_path, 512)
-            print("new_image")
-            print("processed_path_folder", processed_path_folder)
-            destination_path = os.path.join(processed_path_folder, F"{i}.jpg")
-            dataset.at[index, 'image_path'] = destination_path
-            new_image.save(destination_path)
+        updated_df = dataset.copy().reset_index(drop=True)
+        new_paths = []
 
-            i = i + 1
+        for idx, img_rel_path in enumerate(updated_df['image_path']):
+            source_path = raw_folder / img_rel_path
+            dest_path = target_img_dir / f"{idx}.jpg"
+            processed_img = self.resize_with_aspect_ratio(source_path, size=512)
+            processed_img.save(dest_path)
+            new_paths.append(str(dest_path))
 
-        path_to_csv = F"{processed_folder}/csv/{csv_name}.csv"
-        dataset.to_csv(path_to_csv, index=False)
+        updated_df['image_path'] = new_paths
 
-    def __process_images(self, use_raw, use_process, image_folder):
-        processed_path_parent = F"{use_process}/{image_folder}"
+        csv_dir = csv_out_root / "csv"
+        csv_dir.mkdir(parents=True, exist_ok=True)
+        updated_df.to_csv(csv_dir / f"{csv_name}.csv", index=False)
 
-        raw_path_parent = F"{use_raw}/{image_folder}"
-        dev_csv_path = F"{use_raw}/csv/dev.csv"
-        val_csv_path = F"{use_raw}/csv/val.csv"
+    def _process_images(self, use_raw: Path, use_process: Path, image_folder: str):
+        raw_parent = use_raw / image_folder
+        processed_parent = use_process / image_folder
 
-        test_set, train_set = self.__split_dev_data(dev_csv_path)
-        val_set = pd.read_csv(val_csv_path)
+        dev_df = pd.read_csv(use_raw / "csv" / "dev.csv")
+        val_df = pd.read_csv(use_raw / "csv" / "val.csv")
+        test_set, train_set = train_test_split(dev_df, test_size=0.8, random_state=42)
 
-        self.__move_items(raw_path_parent, processed_path_parent, 'val', 'val', val_set, use_process)
-        self.__move_items(raw_path_parent, processed_path_parent, 'images', 'test', test_set, use_process)
-        self.__move_items(raw_path_parent, processed_path_parent, 'images', 'train', train_set, use_process)
+        self._process_subset(raw_parent / "val", processed_parent, "val", val_df, use_process)
+        self._process_subset(raw_parent / "images", processed_parent, "test", test_set, use_process)
+        self._process_subset(raw_parent / "images", processed_parent, "train", train_set, use_process)
 
-    def process_data(self, method, name_folder):
+    def process_data(self, method: str, name_folder: str):
         if method == 'scratch':
             use_raw = self.original_raw_path
             use_process = self.original_processed_path
         else:
             use_raw = self.retrain_raw_path
             use_process = self.retrain_processed_path
-            self.__split_val_data_and_move()
+            self._split_val_data_and_move()
 
-        self.__process_images(use_raw, use_process, name_folder)
+        self._process_images(use_raw, use_process, name_folder)
+
+
+# Alias para mantener retrocompatibilidad con cualquier import existente
+Preprocesor = Preprocessor

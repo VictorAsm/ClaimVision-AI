@@ -12,7 +12,7 @@ from backend import config
 from ml.models.object_detection_model import ObjectDetector
 from ml.models.classifier_model import ClassifierModel
 from ml.models.nlp_transformer import NLPTransformer
-from ml.preprocessing.processor import Preprocesor
+from ml.preprocessing.processor import Preprocessor
 
 # Inicialización de modelos y componentes de ML
 modelClassifier = ClassifierModel(
@@ -34,7 +34,7 @@ modelNLP = NLPTransformer(
     api_key=config.GEMINI_API_KEY
 )
 
-modelPreprocessor = Preprocesor(
+modelPreprocessor = Preprocessor(
     no_classify_path=config.NO_CLASSIFY_PATH,
     retrain_raw_path=config.RAW_PATH_RETRAIN,
     original_raw_path=config.RAW_PATH_ORIGINAL,

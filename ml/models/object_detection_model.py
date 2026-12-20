@@ -1,164 +1,183 @@
-import os
 import json
+from datetime import datetime
+from pathlib import Path
+
 import torch
 import torchvision
-from torch.utils.data import DataLoader
-from torchvision import transforms, models
-from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 from torch.optim import SGD
-from torchvision.transforms import v2 as T
-from ml.preprocessing.cocoDataloader import COCODataset
+from torch.utils.data import DataLoader
+from torchvision import transforms
+from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
-from datetime import datetime
+
+from ml.preprocessing.cocoDataloader import COCODataset
+
 
 class ObjectDetector:
+    TARGET_SIZE = (1024, 1024)
+
     def __init__(self, model_path, labels_path, model_checkpoints_path, batch_size, save_path, threshold):
-        self.__device = torch.device('cpu')
-        self.__model = None
-        self.__classes = None
-        self.__optimizer = None
-        self.__threshold = threshold
-        self.__save_path = save_path
-        self.__batch_size = batch_size
-        self.__model_path = model_path
-        self.__labels_path = labels_path
-        self.__model_checkpoints_path = model_checkpoints_path
-        self.__transform = transforms.Compose([transforms.ToTensor()])
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.model = None
+        self.classes = {}
+        self.optimizer = None
+        self.threshold = float(threshold)
+        self.save_path = Path(save_path)
+        self.batch_size = int(batch_size)
+        self.model_path = Path(model_path)
+        self.labels_path = Path(labels_path)
+        self.model_checkpoints_path = Path(model_checkpoints_path)
+        self.transform = transforms.Compose([transforms.ToTensor()])
 
-        if os.path.exists(self.__labels_path):
-            self.__load_labels(self.__labels_path)
+        if self.labels_path.exists():
+            self._load_labels()
         else:
-            print("No se encontraron los labels.")
+            print(f"[ObjectDetector] No se encontraron labels en: {self.labels_path}")
 
-        if os.path.exists(self.__model_path):
-            self.__load_model(self.__model_path)
+        if self.model_path.exists():
+            self._load_model()
         else:
-            print("No se encontró un modelo en la ruta especificada. Por favor, entrene uno.")
+            print(f"[ObjectDetector] No se encontró modelo en: {self.model_path}. Entrene uno primero.")
 
-    def __load_labels(self, labels_path):
+    def _load_labels(self):
         try:
-            with open(labels_path, 'r') as archivo:
-                json_data = json.load(archivo)
-                class_mappings = {item['id']: item['name'] for item in json_data['classes']}
-                self.__classes = class_mappings
+            with open(self.labels_path, "r", encoding="utf-8") as f:
+                json_data = json.load(f)
+            self.classes = {item["id"]: item["name"] for item in json_data["classes"]}
             print("Labels cargadas exitosamente - Torch")
         except Exception as e:
-            print(e)
+            print(f"[ObjectDetector] Error cargando labels: {e}")
 
-    def __load_model(self, model_path):
+    def _load_model(self):
         try:
-            self.__model_path = model_path
-            self.__create_model()
-            self.__model.load_state_dict(torch.load(self.__model_path, weights_only=True))
-            self.__model.eval()
-            print("Modelo cargado con éxito - Torch")
+            self._create_model()
+            state_dict = torch.load(self.model_path, map_location=self.device, weights_only=True)
+            self.model.load_state_dict(state_dict)
+            self.model.to(self.device)
+            self.model.eval()
+            print(f"Modelo cargado con éxito - Torch ({self.device})")
         except Exception as e:
-            print(e)
+            print(f"[ObjectDetector] Error cargando modelo: {e}")
 
-    def __create_model(self):
+    def _create_model(self):
         model = torchvision.models.detection.fasterrcnn_resnet50_fpn(weights="DEFAULT")
-        num_classes = len(self.__classes) + 1
+        num_classes = len(self.classes) + 1
         in_features = model.roi_heads.box_predictor.cls_score.in_features
         model.roi_heads.box_predictor = FastRCNNPredictor(in_features, num_classes)
-        optimizer = SGD(model.parameters(), lr=0.005, momentum=0.9, weight_decay=0.0005)
-        self.__model = model
-        self.__optimizer = optimizer
+        model.to(self.device)
 
-    def __create_loader(self, path_json, path_root):
+        self.model = model
+        self.optimizer = SGD(model.parameters(), lr=0.005, momentum=0.9, weight_decay=0.0005)
+
+    def _create_loader(self, path_json, path_root, shuffle=True):
         dataset = COCODataset(
-            json_file=path_json,
-            root_dir=path_root,
-            transforms=self.__transform
+            json_file=str(path_json),
+            root_dir=str(path_root),
+            transforms=self.transform,
+        )
+        return DataLoader(
+            dataset,
+            batch_size=self.batch_size,
+            shuffle=shuffle,
+            collate_fn=lambda batch: tuple(zip(*batch)),
         )
 
-        return DataLoader(dataset, batch_size=self.__batch_size, shuffle=True, collate_fn=lambda x: tuple(zip(*x)))
+    def _preprocess_image(self, image):
+        resized = image.convert("RGB").resize(self.TARGET_SIZE)
+        return self.transform(resized).unsqueeze(0)
 
-    def __preprocess_image(self, image, target_size=(1024, 1024)):
-        image = image.resize(target_size)
-        image_tensor = self.__transform(image).unsqueeze(0)
-        return image_tensor
+    def _extract_detections(self, raw_output: dict) -> list[dict]:
+        """Filtra las predicciones por threshold en un único lugar."""
+        detections = []
+        scores = raw_output["scores"].detach().cpu().tolist()
+        boxes = raw_output["boxes"].detach().cpu().tolist()
+        labels = raw_output["labels"].detach().cpu().tolist()
 
-    def __plot_detections(self, image, outputs, image_name = datetime.now().strftime("%Y%m%d_%H%M%S")):
-        image = image.permute(1, 2, 0).cpu().numpy()
+        for score, box, label_id in zip(scores, boxes, labels):
+            if score > self.threshold:
+                detections.append({
+                    "label": self.classes.get(label_id, str(label_id)),
+                    "score": float(score),
+                    "box": [float(coord) for coord in box],
+                })
+        return detections
 
-        plt.figure(figsize=(10, 10))
-        plt.imshow(image)
+    def plot_detections(self, image_tensor, detections: list[dict], image_name: str = None):
+        if image_name is None:
+            image_name = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-        for i in range(len(outputs['boxes'])):
-            score = outputs['scores'][i].item()
-            if score > self.__threshold:
-                bbox = outputs['boxes'][i].cpu().numpy()
-                rect = patches.Rectangle((bbox[0], bbox[1]), bbox[2] - bbox[0], bbox[3] - bbox[1],
-                                         linewidth=2, edgecolor='r', facecolor='none')
-                plt.gca().add_patch(rect)
-                plt.text(bbox[0], bbox[1], f"{outputs['labels'][i].item()} {score:.2f}",
-                         fontsize=12, color='white', bbox=dict(facecolor='red', alpha=0.5))
+        image_np = image_tensor.permute(1, 2, 0).detach().cpu().numpy()
+        fig, ax = plt.subplots(figsize=(10, 10))
+        ax.imshow(image_np)
 
-        plt.axis('off')
-        plt.savefig(F"{self.__save_path}/detected/{image_name}.jpg", dpi=300, bbox_inches='tight')
+        for det in detections:
+            xmin, ymin, xmax, ymax = det["box"]
+            rect = patches.Rectangle(
+                (xmin, ymin),
+                xmax - xmin,
+                ymax - ymin,
+                linewidth=2,
+                edgecolor="r",
+                facecolor="none",
+            )
+            ax.add_patch(rect)
+            ax.text(
+                xmin,
+                ymin,
+                f"{det['label']} {det['score']:.2f}",
+                fontsize=12,
+                color="white",
+                bbox=dict(facecolor="red", alpha=0.5),
+            )
 
-    def __prepare_data(self, train_json, train_root, val_json, val_root):
-        train_loader = self.__create_loader(train_json, train_root)
-        val_loader = self.__create_loader(val_json, val_root)
-
-        return train_loader, val_loader
-
-    def __format_response(self, predictions):
-        output_predictions = []
-        for i in range(len(predictions[0]['scores'])):
-            score = predictions[0]['scores'][i].item()
-            if score > self.__threshold:
-                box = predictions[0]['boxes'][i].tolist()
-                label_id = predictions[0]['labels'][i].item()
-                label_name = self.__classes[label_id]
-                output_predictions.append({'label': label_name, 'score': score, 'box': box})
-
-        return output_predictions
+        ax.axis("off")
+        out_dir = self.save_path / "detected"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_dir / f"{image_name}.jpg", dpi=300, bbox_inches="tight")
+        plt.close(fig)
 
     def train(self, data_path, epochs=10):
-
-        train_loader, val_loader = self.__prepare_data(
-            train_json=F"{data_path}/json/train.json",
-            train_root=F"{data_path}/car-parts/train",
-            val_json=F"{data_path}/json/test.json",
-            val_root=F"{data_path}/car-parts/test"
+        data_dir = Path(data_path)
+        train_loader = self._create_loader(
+            data_dir / "json" / "train.json",
+            data_dir / "car-parts" / "train",
+            shuffle=True,
         )
 
-        if self.__model is None:
-            self.__create_model()
+        if self.model is None:
+            self._create_model()
 
-        self.__model.train()
+        self.model.train()
         for epoch in range(epochs):
-            epoch_loss = 0
+            epoch_loss = 0.0
             for images, targets in train_loader:
-                images = [img.to(self.__device) for img in images]
-                targets = [{k: v.to(self.__device) for k, v in t.items()} for t in targets]
+                images = [img.to(self.device) for img in images]
+                targets = [{k: v.to(self.device) for k, v in t.items()} for t in targets]
 
-                loss_dict = self.__model(images, targets)
+                loss_dict = self.model(images, targets)
                 losses = sum(loss for loss in loss_dict.values())
 
-                self.__optimizer.zero_grad()
+                self.optimizer.zero_grad()
                 losses.backward()
-                self.__optimizer.step()
+                self.optimizer.step()
 
                 epoch_loss += losses.item()
 
-            print(f"Epoch {epoch + 1}/{epochs}, Loss: {epoch_loss}")
+            print(f"Epoch {epoch + 1}/{epochs}, Loss: {epoch_loss:.4f}")
 
-    def save_model(self, path):
-        torch.save(self.__model.state_dict(), path)
+    def save_model(self, path=None):
+        target_path = Path(path) if path else self.model_path
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save(self.model.state_dict(), target_path)
 
-    def predict(self, image, image_name):
-        if self.__model is None:
+    def predict(self, image, image_name=None):
+        if self.model is None:
             return "No hay un modelo cargado, por favor, cargue uno"
 
-        self.__model.eval()
+        self.model.eval()
         with torch.no_grad():
-            predict_image = self.__preprocess_image(image).to(self.__device)
-            outputs = self.__model(predict_image)
-            # self.__plot_detections(predict_image[0], outputs[0], image_name=image_name)
+            input_tensor = self._preprocess_image(image).to(self.device)
+            outputs = self.model(input_tensor)
 
-        output_predictions = self.__format_response(outputs)
-
-        return output_predictions
+        return self._extract_detections(outputs[0])
